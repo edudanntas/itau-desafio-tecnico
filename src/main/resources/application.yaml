@@ -1,10 +1,10 @@
 spring:
   application:
-    name: itau-code-challange-starter-kit
+    name: itau-code-challenge
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
     consumer:
-      group-id: ${KAFKA_CONSUMER_GROUP_ID:hello-greeting-template-consumer}
+      group-id: ${KAFKA_CONSUMER_GROUP_ID:conta-bancaria-criada-consumer}
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -12,7 +12,7 @@ spring:
 dynamodb:
   endpoint: ${DYNAMODB_ENDPOINT:http://localhost:8000}
   region: ${DYNAMODB_REGION:us-east-1}
-  table-name: ${GREETING_TABLE_NAME:GreetingMessages}
+  account-table-name: ${ACCOUNT_TABLE_NAME:Accounts}
 
-greeting-templates:
-  topic-name: ${GREETING_TEMPLATES_TOPIC:greeting-templates}
+create-account:
+  topic-name: ${CREATE_ACCOUNTS_TOPIC:conta-bancaria-criada}
