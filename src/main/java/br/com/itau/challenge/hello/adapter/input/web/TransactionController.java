@@ -6,6 +6,7 @@ import br.com.itau.challenge.hello.domain.model.transaction.Transaction;
 import br.com.itau.challenge.hello.domain.model.transaction.TransactionResult;
 import br.com.itau.challenge.hello.domain.model.transaction.TransactionType;
 import br.com.itau.challenge.hello.port.input.ProcessTransactionUseCase;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,7 +30,7 @@ public class TransactionController
 
     @PostMapping("/{transactionId}")
     public ResponseEntity<CreateTransactionResponse> processTransaction(@PathVariable UUID transactionId,
-                                                                        @RequestBody CreateTransactionRequest request)
+                                                                        @Valid @RequestBody CreateTransactionRequest request)
     {
 
         Transaction transaction = new Transaction(request.accountId(), request.amount().toDomain(), transactionId, Instant.now(), TransactionType.valueOf(request.type()));
