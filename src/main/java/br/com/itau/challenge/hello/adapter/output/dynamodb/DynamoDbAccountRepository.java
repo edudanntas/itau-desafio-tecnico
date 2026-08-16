@@ -112,8 +112,8 @@ public class DynamoDbAccountRepository implements AccountRepository
     private Money toMoney(AttributeValue balanceAttribute)
     {
         Map<String, AttributeValue> balanceMap = balanceAttribute.m();
-        BigDecimal amount = new BigDecimal(balanceMap.get("amount").n());
-        Currency currency = Currency.getInstance(balanceMap.get("currency").s());
+        BigDecimal amount = new BigDecimal(balanceMap.get(AMOUNT_ATTRIBUTE).n());
+        Currency currency = Currency.getInstance(balanceMap.get(CURRENCY_ATTRIBUTE).s());
         return new Money(amount, currency);
     }
 }
