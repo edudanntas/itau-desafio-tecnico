@@ -28,6 +28,20 @@ public class Transaction
     {
     }
 
+    public Transaction(UUID accountId, Money amount, UUID id, Instant timestamp, TransactionType type)
+    {
+        this.accountId = accountId;
+        this.amount = amount;
+        this.id = id;
+        this.timestamp = timestamp;
+        this.type = type;
+    }
+
+    public Transaction withStatus(TransactionStatus status)
+    {
+        return new Transaction(this.amount, this.id, this.accountId, status, this.timestamp, this.type);
+    }
+
     public Money getAmount()
     {
         return amount;

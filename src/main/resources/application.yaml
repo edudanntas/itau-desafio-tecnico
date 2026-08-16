@@ -20,6 +20,7 @@ dynamodb:
   endpoint: ${DYNAMODB_ENDPOINT:http://localhost:8000}
   region: ${DYNAMODB_REGION:us-east-1}
   account-table-name: ${ACCOUNT_TABLE_NAME:Accounts}
+  transaction-table-name: ${TRANSACTION_TABLE_NAME:Transactions}
 
 create-account:
   topic-name: ${CREATE_ACCOUNTS_TOPIC:conta-bancaria-criada}
