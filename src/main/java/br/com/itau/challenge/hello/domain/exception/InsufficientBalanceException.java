@@ -1,9 +1,9 @@
 package br.com.itau.challenge.hello.domain.exception;
 
-public class InsufficientBalanceException extends RuntimeException
+public class InsufficientBalanceException extends TransactionDeclinedException
 {
-    public InsufficientBalanceException(String message)
+    public InsufficientBalanceException()
     {
-        super(message);
+        super("INSUFFICIENT_FUNDS", "Insufficient funds");
     }
 }

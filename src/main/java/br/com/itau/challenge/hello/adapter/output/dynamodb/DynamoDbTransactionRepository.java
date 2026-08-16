@@ -1,6 +1,9 @@
 package br.com.itau.challenge.hello.adapter.output.dynamodb;
 
+import br.com.itau.challenge.hello.domain.exception.AccountDisabledException;
+import br.com.itau.challenge.hello.domain.exception.AccountNotFoundException;
 import br.com.itau.challenge.hello.domain.exception.ConcurrentTransactionsException;
+import br.com.itau.challenge.hello.domain.exception.CurrencyMismatchException;
 import br.com.itau.challenge.hello.domain.exception.DuplicateTransactionException;
 import br.com.itau.challenge.hello.domain.exception.InsufficientBalanceException;
 import br.com.itau.challenge.hello.domain.model.account.AccountStatus;
@@ -38,6 +41,7 @@ public class DynamoDbTransactionRepository implements TransactionRepository
     private static final String ACCOUNT_ID_ATTRIBUTE = "account_id";
     private static final String TYPE_ATTRIBUTE = "type";
     private static final String AMOUNT_ATTRIBUTE = "amount";
+    private static final String BALANCE_ATTRIBUTE = "balance";
     private static final String STATUS_ATTRIBUTE = "status";
     private static final String TIMESTAMP_ATTRIBUTE = "timestamp";
     private static final String VALUE_ATTRIBUTE = "value";
@@ -80,7 +84,7 @@ public class DynamoDbTransactionRepository implements TransactionRepository
             return transaction.withStatus(TransactionStatus.SUCCEEDED);
         }
         catch (TransactionCanceledException e) {
-            throw mapToDomainException(e);
+            throw mapToDomainException(e, transaction);
         }
     }
 
@@ -155,20 +159,30 @@ public class DynamoDbTransactionRepository implements TransactionRepository
         TransactionType type = TransactionType.valueOf(item.get(TYPE_ATTRIBUTE).s());
         TransactionStatus status = TransactionStatus.valueOf(item.get(STATUS_ATTRIBUTE).s());
         Instant timestamp = Instant.parse(item.get(TIMESTAMP_ATTRIBUTE).s());
-        Money amount = toMoney(item.get(AMOUNT_ATTRIBUTE));
+        Money amount = toTransactionMoney(item.get(AMOUNT_ATTRIBUTE));
 
         return new Transaction(amount, transactionId, accountId, status, timestamp, type);
     }
 
-    private Money toMoney(AttributeValue amountAttribute)
+    private Money toMoney(AttributeValue amountAttribute, String amountKey)
     {
         Map<String, AttributeValue> balanceAmount = amountAttribute.m();
-        BigDecimal value = new BigDecimal((balanceAmount.get(VALUE_ATTRIBUTE).n()));
+        BigDecimal value = new BigDecimal((balanceAmount.get(amountKey).n()));
         Currency currency = Currency.getInstance(balanceAmount.get(CURRENCY_ATTRIBUTE).s());
         return new Money(value, currency);
     }
 
-    private RuntimeException mapToDomainException(TransactionCanceledException ex)
+    private Money toTransactionMoney(AttributeValue attr)
+    {
+        return toMoney(attr, VALUE_ATTRIBUTE);
+    }
+
+    private Money toBalanceMoney(AttributeValue attr)
+    {
+        return toMoney(attr, AMOUNT_ATTRIBUTE);
+    }
+
+    private RuntimeException mapToDomainException(TransactionCanceledException ex, Transaction transaction)
     {
         List<CancellationReason> reasons = ex.cancellationReasons();
 
@@ -179,15 +193,39 @@ public class DynamoDbTransactionRepository implements TransactionRepository
         if (isConditionalCheckFailed(reasons.get(0))) {
             return new DuplicateTransactionException("Transaction already processed");
         }
+
         if (isConditionalCheckFailed(reasons.get(1))) {
-            return new InsufficientBalanceException("Account not found, wrong currency, or insufficient balance");
+            return mapAccountConditionFailure(reasons.get(1).item(), transaction);
         }
 
-        return new RuntimeException(ex);
+        return new IllegalStateException("Transaction cancelled for unmapped reason", ex);
     }
 
     private boolean isConditionalCheckFailed(CancellationReason reason)
     {
         return "ConditionalCheckFailed".equals(reason.code());
+    }
+
+    private RuntimeException mapAccountConditionFailure(Map<String, AttributeValue> item, Transaction transaction)
+    {
+        if (item == null || item.isEmpty()) {
+            return new AccountNotFoundException(transaction.getAccountId());
+        }
+
+        AttributeValue status = item.get(STATUS_ATTRIBUTE);
+        if (status == null || !AccountStatus.ENABLED.name().equals(status.s())) {
+            return new AccountDisabledException();
+        }
+
+        Money balance = toBalanceMoney(item.get(BALANCE_ATTRIBUTE));
+        if (!balance.currency().equals(transaction.getAmount().currency())) {
+            return new CurrencyMismatchException();
+        }
+
+        if (balance.amount().compareTo(transaction.getAmount().amount()) < 0) {
+            return new InsufficientBalanceException();
+        }
+
+        return new IllegalStateException("Account condition failed for a unknown reason");
     }
 }

@@ -3,8 +3,8 @@ package br.com.itau.challenge.hello.application;
 import br.com.itau.challenge.hello.domain.exception.AccountNotFoundException;
 import br.com.itau.challenge.hello.domain.exception.ConcurrentTransactionsException;
 import br.com.itau.challenge.hello.domain.exception.DuplicateTransactionException;
-import br.com.itau.challenge.hello.domain.exception.InsufficientBalanceException;
 import br.com.itau.challenge.hello.domain.exception.InvalidTransactionException;
+import br.com.itau.challenge.hello.domain.exception.TransactionDeclinedException;
 import br.com.itau.challenge.hello.domain.model.account.Account;
 import br.com.itau.challenge.hello.domain.model.transaction.Transaction;
 import br.com.itau.challenge.hello.domain.model.transaction.TransactionResult;
@@ -13,12 +13,15 @@ import br.com.itau.challenge.hello.port.input.ProcessTransactionUseCase;
 import br.com.itau.challenge.hello.port.output.AccountRepository;
 import br.com.itau.challenge.hello.port.output.TransactionRepository;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ProcessTransactionService implements ProcessTransactionUseCase
 {
+    private static final Logger log = LoggerFactory.getLogger(ProcessTransactionService.class);
     private final TransactionRepository transactionRepository;
     private final AccountRepository accountRepository;
 
@@ -42,21 +45,26 @@ public class ProcessTransactionService implements ProcessTransactionUseCase
         try {
             Transaction transactionResponse = transactionRepository.process(transaction);
             Account accountResponse = accountRepository.findAccountById(transactionResponse.getAccountId())
-                    .orElseThrow(() -> new AccountNotFoundException(transactionResponse.getAccountId().toString()));
+                    .orElseThrow(() -> new AccountNotFoundException(transactionResponse.getAccountId()));
 
             return new TransactionResult(transactionResponse, accountResponse);
         }
         catch (DuplicateTransactionException e) {
             Transaction original = transactionRepository.fetchTransactionById(transaction.getId())
-                    .orElseThrow(() -> new IllegalStateException("Duplicaate transaction but not found"));
+                    .orElseThrow(() -> new IllegalStateException("Duplicate transaction but not found"));
+
             Account account = accountRepository.findAccountById(original.getAccountId())
-                    .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId().toString()));
+                    .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId()));
+
             return new TransactionResult(original, account);
         }
-        catch (InsufficientBalanceException e) {
+        catch (TransactionDeclinedException e) {
             Transaction failed = transaction.withStatus(TransactionStatus.FAILED);
+
             Account account = accountRepository.findAccountById(transaction.getAccountId())
-                    .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId().toString()));
+                    .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId()));
+
+            log.info("Transaction {} declined: {}", transaction.getId(), e.getReason());
             return new TransactionResult(failed, account);
         }
     }
