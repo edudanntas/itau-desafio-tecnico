@@ -1,6 +1,7 @@
 package br.com.itau.challenge.hello.application;
 
 import br.com.itau.challenge.hello.domain.exception.AccountNotFoundException;
+import br.com.itau.challenge.hello.domain.exception.ConcurrentTransactionsException;
 import br.com.itau.challenge.hello.domain.exception.DuplicateTransactionException;
 import br.com.itau.challenge.hello.domain.exception.InsufficientBalanceException;
 import br.com.itau.challenge.hello.domain.exception.InvalidTransactionException;
@@ -11,7 +12,7 @@ import br.com.itau.challenge.hello.domain.model.transaction.TransactionStatus;
 import br.com.itau.challenge.hello.port.input.ProcessTransactionUseCase;
 import br.com.itau.challenge.hello.port.output.AccountRepository;
 import br.com.itau.challenge.hello.port.output.TransactionRepository;
-import org.apache.kafka.common.errors.ConcurrentTransactionsException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Service;
 
@@ -27,13 +28,8 @@ public class ProcessTransactionService implements ProcessTransactionUseCase
         this.accountRepository = accountRepository;
     }
 
-    @Retryable(
-            includes = ConcurrentTransactionsException.class,
-            maxRetries = 2,
-            delay = 50,
-            jitter = 15,
-            multiplier = 2
-    )
+    @CircuitBreaker(name = "dynamodb")
+    @Retryable(includes = ConcurrentTransactionsException.class, maxRetries = 2, delay = 50, jitter = 15, multiplier = 2)
     @Override
     public TransactionResult processTransaction(Transaction transaction)
     {

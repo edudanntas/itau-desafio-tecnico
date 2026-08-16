@@ -9,7 +9,10 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.util.backoff.FixedBackOff;import tools.jackson.core.JacksonException;
+import org.springframework.util.backoff.ExponentialBackOff;
+import org.springframework.util.backoff.FixedBackOff;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import tools.jackson.core.JacksonException;
 
 @Configuration
 public class KafkaConfig
@@ -30,10 +33,19 @@ public class KafkaConfig
     public DefaultErrorHandler errorHandler(KafkaTemplate<String, String> kafkaTemplate)
     {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
-        FixedBackOff backOff = new FixedBackOff(1000L, 3L);
 
-        DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, backOff);
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer);
         errorHandler.addNotRetryableExceptions(IllegalArgumentException.class, InvalidAccountException.class, JacksonException.class);
+        errorHandler.setBackOffFunction((record, exception) -> {
+            if (exception.getCause() instanceof SdkClientException)
+            {
+                ExponentialBackOff backOff = new ExponentialBackOff(1000L, 2.0);
+                backOff.setMaxInterval(30_000L);
+                backOff.setMaxElapsedTime(600_000L);
+                return backOff;
+            }
+            return new FixedBackOff(1000L, 3L);
+        });
 
         return errorHandler;
     }

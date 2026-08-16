@@ -12,6 +12,20 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
 
+resilience4j:
+  circuitbreaker:
+    instances:
+      dynamodb:
+        sliding-window-size: 20
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        minimum-number-of-calls: 10
+        slow-call-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        permitted-number-of-calls-in-half-open-state: 5
+        record-exceptions:
+          - software.amazon.awssdk.core.exception.SdkClientException
+
 logging:
   level:
     org.apache.kafka: WARN
