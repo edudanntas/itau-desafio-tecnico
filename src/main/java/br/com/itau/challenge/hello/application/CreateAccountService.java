@@ -3,15 +3,15 @@ package br.com.itau.challenge.hello.application;
 import br.com.itau.challenge.hello.domain.exception.InvalidAccountException;
 import br.com.itau.challenge.hello.domain.model.account.Account;
 import br.com.itau.challenge.hello.port.input.SaveAccountUseCase;
-import br.com.itau.challenge.hello.port.output.SaveAccountRepository;
+import br.com.itau.challenge.hello.port.output.AccountRepository;
 import org.springframework.stereotype.Service;
 
 @Service
 public class CreateAccountService implements SaveAccountUseCase
 {
-    private final SaveAccountRepository accountRepository;
+    private final AccountRepository accountRepository;
 
-    public CreateAccountService(SaveAccountRepository accountRepository)
+    public CreateAccountService(AccountRepository accountRepository)
     {
         this.accountRepository = accountRepository;
     }
