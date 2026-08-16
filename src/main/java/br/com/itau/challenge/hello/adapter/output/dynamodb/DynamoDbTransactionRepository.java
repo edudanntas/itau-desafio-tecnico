@@ -1,13 +1,14 @@
 package br.com.itau.challenge.hello.adapter.output.dynamodb;
 
+import br.com.itau.challenge.hello.domain.exception.ConcurrentTransactionsException;
 import br.com.itau.challenge.hello.domain.exception.DuplicateTransactionException;
 import br.com.itau.challenge.hello.domain.exception.InsufficientBalanceException;
+import br.com.itau.challenge.hello.domain.model.account.AccountStatus;
 import br.com.itau.challenge.hello.domain.model.account.Money;
 import br.com.itau.challenge.hello.domain.model.transaction.Transaction;
 import br.com.itau.challenge.hello.domain.model.transaction.TransactionStatus;
 import br.com.itau.challenge.hello.domain.model.transaction.TransactionType;
 import br.com.itau.challenge.hello.port.output.TransactionRepository;
-import org.apache.kafka.common.errors.ConcurrentTransactionsException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -64,10 +65,10 @@ public class DynamoDbTransactionRepository implements TransactionRepository
         String conditionExpression;
 
         if (transaction.getType().equals(TransactionType.CREDIT)) {
-            conditionExpression = "attribute_exists(account_id) AND balance.currency = :currency";
+            conditionExpression = "attribute_exists(account_id) AND #status = :enabled AND balance.currency = :currency";
         }
         else {
-            conditionExpression = "attribute_exists(account_id) AND balance.currency = :currency AND balance.amount >= :value";
+            conditionExpression = "attribute_exists(account_id) AND #status = :enabled AND balance.currency = :currency AND balance.amount >= :value";
         }
 
         TransactWriteItemsRequest request = TransactWriteItemsRequest.builder()
@@ -119,11 +120,13 @@ public class DynamoDbTransactionRepository implements TransactionRepository
                         .key(Map.of(ACCOUNT_ID_ATTRIBUTE, AttributeValue.fromS(transaction.getAccountId().toString())))
                         .updateExpression(accountUpdateExpression)
                         .conditionExpression(accountConditionExpression)
-                        .returnValuesOnConditionCheckFailure(ReturnValuesOnConditionCheckFailure.ALL_OLD)
+                        .expressionAttributeNames(Map.of("#status", STATUS_ATTRIBUTE))
                         .expressionAttributeValues(Map.of(
                                 ":value", AttributeValue.fromN(transaction.getAmount().amount().toPlainString()),
-                                ":currency", AttributeValue.fromS(transaction.getAmount().currency().getCurrencyCode())
+                                ":currency", AttributeValue.fromS(transaction.getAmount().currency().getCurrencyCode()),
+                                ":enabled", AttributeValue.fromS(AccountStatus.ENABLED.toString())
                         ))
+                        .returnValuesOnConditionCheckFailure(ReturnValuesOnConditionCheckFailure.ALL_OLD)
                         .build())
                 .build();
 
