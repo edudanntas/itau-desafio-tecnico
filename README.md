@@ -100,7 +100,7 @@ make test              # testes unitários + gate de cobertura (mínimo 90%), ro
 make integration-test  # sobe a infra de verdade e roda os testes de integração
 ```
 
-São 87 testes unitários e 12 de integração, com 95,7% de cobertura de instruções.
+São 89 testes unitários e 12 de integração, com 95,8% de cobertura de instruções.
 
 ## Decisões
 
@@ -132,7 +132,7 @@ aqui seria complexidade que não iria ser usado.
 
 Se um dia o escopo pedisse algo como um extrato (`GET /accounts/{id}/transactions`), daria para
 escalar para `PK=account_id` e `SK=timestamp#transaction_id` (ou um índice secundário
-parecido). Nesse caso seria possivel buscar as transações de uma conta já ordenadas por data, sem
+parecido). Nesse caso seria possível buscar as transações de uma conta já ordenadas por data, sem
 a necessidade de varrer a tabela inteira.
 
 Outro detalhe: como as duas partition keys são UUID, a distribuição das escritas entre as
@@ -160,7 +160,7 @@ repetido, que podem ter vindo diferentes do original.
 
 ### Por que adicionei um dead-letter topic
 
-Por mais que não estivesse no desafio a implementacão dessa DLT, a ideia por trás é simples: o
+Por mais que não estivesse no desafio a implementação dessa DLT, a ideia por trás é simples: o
 consumer confia que quem publica no tópico manda mensagens válidas, mas em produção isso nem
 sempre é verdade. Um bug no sistema publicador, um campo faltando, um JSON quebrado, qualquer
 coisa assim pode acontecer. Se uma mensagem dessas travar o consumer numa tentativa infinita,
@@ -172,6 +172,25 @@ obrigatório faltando), ela tenta só algumas poucas vezes e vai direto pro tóp
 travar o resto da fila. Já se o erro parece ser da minha própria infraestrutura (o DynamoDB
 fora do ar, por exemplo), o consumer insiste por bem mais tempo antes de desistir, porque nesse
 caso a mensagem está certa, só a minha aplicação que está com um problema temporário.
+
+### Por que adicionei observabilidade (métricas, health check e correlação de logs)
+
+Isso também não tava pedido no desafio, então adicionei um básico:
+
+O Actuator expõe `/actuator/health` e `/actuator/metrics`. O `docker-compose.yml` usa o
+endpoint de liveness (`/actuator/health/liveness`) como healthcheck do container da aplicação,
+então dá pra saber se ela subiu de verdade, não só se o processo Java está de pé.
+
+Também criei um filtro (`RequestIdFilter`) que correlaciona os logs por request: ele lê o
+header `X-Request-Id` (ou gera um UUID novo se o cliente não mandar nenhum), devolve esse id na
+resposta, e coloca ele no MDC do SLF4J, pra aparecer em toda linha de log gerada durante aquele
+request. Isso ajuda bastante a debugar em produção: se um cliente reporta um erro junto com o
+id que recebeu na resposta, dá pra achar exatamente os logs daquela requisição específica no
+meio de milhares de outras.
+
+Por último, configurei um shutdown gracioso (`server.shutdown: graceful`, com um timeout). Isso
+faz com que, ao reiniciar a aplicação (num deploy, por exemplo), requisições que já estavam em
+andamento tenham chance de terminar antes do processo morrer, em vez de serem cortadas no meio.
 
 ### Por que recusa é 200, mas conta inexistente é 404
 
@@ -245,6 +264,14 @@ ambiente local. Com mais partições (o ideal seria particionar por `accountId`,
 ordem dentro da mesma conta), valeria configurar concorrência no listener pra processar mais
 rápido.
 
-Por fim, não coloquei um timeout explícito no client do DynamoDB. Isso complementaria o circuit
+Não coloquei um timeout explícito no client do DynamoDB. Isso complementaria o circuit
 breaker, limitando quanto tempo uma thread fica presa numa chamada lenta antes mesmo do
 circuito abrir.
+
+Por fim, alguns números de resiliência estão fixos no código, não expostos como variável de
+ambiente: o backoff do Kafka (`FixedBackOff`/`ExponentialBackOff` no `KafkaConfig`) e os
+parâmetros do `@Retryable` na autorização (`maxRetries`, `delay`, `jitter`, `multiplier`). Não
+parametrizei porque, sendo sincero, esses valores vieram de uma estimativa, não de uma
+métrica real de produção. Com mais tempo eu exporia isso como propriedade: pensando num
+deploy futuro em Kubernetes, isso significaria poder ajustar o comportamento de retry por
+diferentes ambientes só mudando um `ConfigMap`, sem precisar rebuildar e re-deployar a imagem.
