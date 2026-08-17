@@ -1,338 +1,250 @@
-# itau-code-challange-starter-kit
+# Desafio Técnico Itaú — Autorizador de Transações
 
 [![Build](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 [![Test & Coverage](../../actions/workflows/test.yml/badge.svg)](../../actions/workflows/test.yml)
 [![Docker](../../actions/workflows/docker.yml/badge.svg)](../../actions/workflows/docker.yml)
 [![CodeQL](../../actions/workflows/codeql.yml/badge.svg)](../../actions/workflows/codeql.yml)
 
-> ## Instruções para o candidato
->
-> Este repositório é um **template utilizado em processo seletivo de vaga para Engenheiro(a) de Software**. Ele **não** é o desafio em si — é o ponto de partida.
->
-> Para participar do processo:
->
-> 1. Clique no botão verde **"Use this template"** no topo desta página e em **"Create a new repository"** para criar o seu próprio repositório a partir deste template (não faça um fork). Marque a opção **"Include all branches"** para trazer todas as branches disponíveis.
-> 2. Escolha a branch com a stack de sua preferência — `kotlin` ou `java`. Após criar o repositório, clone-o e rode `git checkout <branch-escolhida>` (ex.: `git checkout java`). Para evitar confusão, considere apagar a outra branch e definir a escolhida como padrão em Settings → Branches.
-> 3. Mantenha o repositório criado **público** — o time responsável pelo processo seletivo precisa conseguir acessá-lo para avaliar a sua solução.
-> 4. Implemente a solução de acordo com a **especificação enviada a você** pelo time responsável pelo processo seletivo.
-> 5. Utilize a arquitetura, os padrões e a infraestrutura já configurados aqui como base — sinta-se à vontade para estendê-los conforme a especificação exigir.
-> 6. Ao finalizar, siga as instruções de entrega informadas junto com a especificação recebida.
->
-> O restante deste documento descreve o que já está pronto no template (stack, arquitetura, infraestrutura local e comandos disponíveis).
+Essa é a minha entrega pro desafio técnico do Itaú: uma API que inicializa contas via Kafka e
+autoriza transações de crédito e débito, com o saldo persistido no DynamoDB.
 
-## Sumário
+**Stack:** Java 21, Spring Boot 4, DynamoDB (AWS SDK v2), Kafka via Spring Kafka (o broker real
+é o Redpanda), Resilience4j, JUnit 5 com Mockito e ArchUnit, JaCoCo, Docker.
 
-- [Stack](#stack)
-- [Arquitetura](#arquitetura)
-- [Estrutura de pastas](#estrutura-de-pastas)
-- [Endpoints da API](#endpoints-da-api)
-- [Mensageria Kafka](#mensageria-kafka)
-- [Imagens Docker utilizadas](#imagens-docker-utilizadas)
-- [Variáveis de ambiente](#variáveis-de-ambiente)
-- [Como rodar](#como-rodar)
-- [Comandos do Makefile](#comandos-do-makefile)
-- [Testes](#testes)
-- [Cobertura de testes](#cobertura-de-testes)
+## O desafio
 
-## Stack
-
-| Categoria | Tecnologia |
-|-|-|
-| Linguagem | Java 21 |
-| Runtime | Java 21 (Eclipse Temurin) |
-| Framework | Spring Boot 4.1.0 (Spring Framework 7) |
-| Build | Gradle 9.5.1 (Groovy DSL) |
-| Web | Spring MVC (`spring-boot-starter-webmvc`) |
-| Serialização JSON | Jackson 3 (`tools.jackson`, com suporte nativo a records) |
-| Banco de dados | Amazon DynamoDB (via AWS SDK for Java v2) |
-| Mensageria | Kafka (protocolo) via Spring Kafka, broker real = Redpanda |
-| Testes | JUnit 5, Mockito, ArchUnit (teste de arquitetura), MockMvc |
-| Cobertura | JaCoCo (gate mínimo de 90% de instruções) |
-| Containers | Docker + Docker Compose |
-
-## Arquitetura
-
-O projeto segue **arquitetura hexagonal**: o núcleo do negócio (domínio) não depende de nenhum framework, banco de dados ou broker de mensagens. Toda comunicação com o mundo externo passa por **portas** (interfaces) implementadas por **adaptadores**. A regra de dependência é sempre unidirecional, em direção ao domínio.
-
-```mermaid
-graph TD
-    Adapter["adapter<br/>(input/web, input/kafka, output/dynamodb)"]
-    Application["application<br/>(casos de uso)"]
-    Port["port<br/>(input/output — contratos)"]
-    Domain["domain<br/>(modelos e exceções)"]
-
-    Adapter --> Port
-    Adapter --> Domain
-    Application --> Port
-    Application --> Domain
-    Port --> Domain
-```
-
-*As setas indicam "depende de" — sempre apontando em direção ao domínio.*
-
-Essa regra é validada automaticamente por um **teste de arquitetura** (`HexagonalArchitectureTest`, usando a lib [ArchUnit](https://www.archunit.org/)), que quebra o build caso alguma camada viole a direção de dependência esperada — por exemplo, se `domain` importar algo do Spring, ou se `application` importar um `adapter` diretamente.
-
-### Camadas
-
-#### 1. `domain` — núcleo do negócio
-Modelos e exceções de domínio, sem nenhuma dependência externa (nem Spring).
-
-- `domain/model/Greeting.java` — a saudação já renderizada, pronta para resposta.
-- `domain/model/GreetingTemplate.java` — um template de saudação (`id` + `template` com placeholder `%s`).
-- `domain/exception/BlankRequesterNameException.java` — nome do solicitante em branco.
-- `domain/exception/InvalidGreetingTemplateException.java` — template inválido (id ou texto em branco).
-
-#### 2. `port` — contratos do hexágono
-Interfaces que definem a borda entre o núcleo e o mundo externo.
-
-- **`port/input`** (portas de entrada / *driving*) — o que a aplicação **oferece**:
-  - `GetGreetingUseCase` — obter uma saudação para um nome.
-  - `SaveGreetingTemplateUseCase` — persistir um novo template de saudação.
-- **`port/output`** (portas de saída / *driven*) — o que a aplicação **precisa**:
-  - `GreetingTemplateProvider` — obter um template aleatório.
-  - `GreetingTemplateRepository` — salvar um template.
-
-#### 3. `application` — casos de uso
-Implementa os *input ports*, orquestrando regras de negócio usando apenas `domain` e `port` (nunca conhece detalhes de HTTP, Kafka ou DynamoDB).
-
-- `GreetingService` — valida o nome (não pode ser vazio/branco), pede um template aleatório e monta a saudação final.
-- `SaveGreetingTemplateService` — valida `id`/`template` (não podem ser vazios/brancos) e delega a persistência ao repositório.
-
-#### 4. `adapter` — integrações com o mundo externo
-Implementações concretas das portas, organizadas por tecnologia. Cada adaptador é isolado — trocar um por outro não exige alterar `domain` nem `application`.
-
-- **`adapter/input/web`** (*driving adapter*, HTTP):
-  - `GreetingController` — expõe `GET /hello`, sempre responde em JSON.
-- **`adapter/input/kafka`** (*driving adapter*, mensageria):
-  - `GreetingTemplateConsumer` — `@KafkaListener` que consome o tópico `greeting-templates`, desserializa a mensagem (usando o `ObjectMapper` Jackson 3 da própria aplicação) e chama `SaveGreetingTemplateUseCase`.
-- **`adapter/output/dynamodb`** (*driven adapter*, persistência):
-  - `DynamoDbGreetingTemplateProvider` — implementa `GreetingTemplateProvider` (faz `Scan` na tabela e escolhe um template aleatório).
-  - `DynamoDbGreetingTemplateWriter` — implementa `GreetingTemplateRepository` (faz `PutItem`).
-  - `DynamoDbConfig` — configura o `DynamoDbClient` (endpoint, região, credenciais locais).
-
-### Fluxo de dados
+São duas partes. Na primeira, um sistema externo publica no tópico Kafka
+`conta-bancaria-criada` toda vez que uma conta nova é aberta, e minha aplicação precisa
+consumir isso e salvar a conta no DynamoDB com saldo zero.
 
 ```mermaid
 flowchart LR
-    Kafka(["Kafka / Redpanda<br/>tópico greeting-templates"]) --> Consumer[GreetingTemplateConsumer]
-    Consumer --> SaveUC[SaveGreetingTemplateUseCase]
-    SaveUC --> Writer[DynamoDbGreetingTemplateWriter]
-    Writer --> DB[("DynamoDB<br/>GreetingMessages")]
-
-    HTTP(["HTTP GET /hello"]) --> Controller[GreetingController]
-    Controller --> GetUC[GetGreetingUseCase]
-    GetUC --> Provider[DynamoDbGreetingTemplateProvider]
-    Provider --> DB
+    Topic(["Kafka: conta-bancaria-criada"]) --> Consumer[Consome o evento]
+    Consumer --> Valid{Mensagem válida?}
+    Valid -->|Sim| DB[(DynamoDB: Accounts)]
+    Valid -->|Não| Erro([Descarta / trata erro])
 ```
 
-Ou seja: novos templates chegam via Kafka e são persistidos no DynamoDB; o endpoint HTTP lê aleatoriamente qualquer template já persistido (seja o seed inicial ou os que vieram via Kafka) e devolve a saudação renderizada.
+Na segunda parte, exponho um endpoint que autoriza transações de crédito e débito numa conta já
+existente, e aprova ou recusa na hora:
 
-## Estrutura de pastas
-
-```
-src/main/java/br/com/itau/challenge/
-├── Application.java                        # bootstrap Spring Boot
-└── hello/
-    ├── domain/                             # modelos e exceções de domínio
-    ├── port/{input,output}/                # contratos (interfaces)
-    ├── application/                        # casos de uso
-    └── adapter/
-        ├── input/{web,kafka}/              # driving adapters
-        └── output/dynamodb/                # driven adapters
-
-src/test/java/                              # testes unitários (sem infra externa)
-src/integrationTest/java/                   # testes de integração (infra real via Docker)
-
-infra/                                       # seeds de infraestrutura local (Docker Compose)
-├── dynamodb/                               # script + dados de seed do DynamoDB
-└── redpanda/                               # script + dados de seed do tópico Kafka
-
-http/                                       # arquivos .http para chamar a API manualmente
+```mermaid
+flowchart LR
+    Req([Nova transação]) --> Exists{Conta existe?}
+    Exists -->|Não| Recusada([Recusada])
+    Exists -->|Sim| Op{Crédito ou débito?}
+    Op -->|Débito| Sub[Saldo atual menos o valor]
+    Op -->|Crédito| Add[Saldo atual mais o valor]
+    Sub --> Neg{Ficou negativo?}
+    Neg -->|Sim| Recusada
+    Neg -->|Não| Grava[Grava o novo saldo]
+    Add --> Grava
+    Grava --> Aprovada([Aprovada])
 ```
 
-## Endpoints da API
+`POST /transactions/{transactionId}`, com o id vindo da própria URL:
 
-### `GET /hello`
-
-Retorna uma saudação aleatória para o nome informado. **Sempre responde em JSON**, inclusive em erros.
-
-| Parâmetro | Obrigatório | Descrição |
-|-|-|-|
-| `name` | Sim | Nome do solicitante (não pode ser vazio/branco) |
-
-**Sucesso:**
-```
-GET /hello?name=Ada
-200 OK
-{"message": "Hello, Ada!"}
-```
-
-**Erro (nome ausente ou em branco):** resposta de erro padrão do Spring Boot (JSON, já que não há views HTML configuradas).
-
-Exemplos prontos em [`http/hello.http`](http/hello.http) (execute com a extensão REST Client do VS Code, o cliente HTTP do IntelliJ, ou via `make http`).
-
-## Mensageria Kafka
-
-### Tópico `greeting-templates` (entrada)
-
-Novos templates de saudação entram pelo Kafka, não por HTTP: `GreetingTemplateConsumer` escuta o tópico `greeting-templates` e persiste cada mensagem recebida via `SaveGreetingTemplateUseCase`.
-
-**Schema da mensagem (JSON):**
 ```json
-{"id": "k1", "template": "Yo %s! Great to have you online!"}
+{
+  "account_id": "5b19c8b6-0cc4-4c72-a989-0c2ee15fa975",
+  "type": "CREDIT",
+  "amount": { "value": 97.07, "currency": "BRL" }
+}
 ```
 
-| Campo | Obrigatório | Descrição |
-|-|-|-|
-| `id` | Sim | Identificador do template (não pode ser vazio/branco) |
-| `template` | Sim | Texto do template, com `%s` como placeholder para o nome (não pode ser vazio/branco) |
+E a resposta traz a transação processada junto com o saldo já atualizado da conta:
 
-**Como publicar uma mensagem de teste:**
-- Pelo Redpanda Console (http://localhost:8081) → tópico `greeting-templates` → *Produce Message*.
-- Via `rpk`: `docker compose run --rm --entrypoint rpk redpanda-seed topic produce greeting-templates --brokers redpanda:9092`.
-- Via `make kafka-seed`: roda novamente o job de seed, republicando as mensagens de [`infra/redpanda/greeting-templates-seed.jsonl`](infra/redpanda/greeting-templates-seed.jsonl) no tópico.
-- Exemplos prontos em [`infra/redpanda/greeting-templates-seed.jsonl`](infra/redpanda/greeting-templates-seed.jsonl) — os mesmos usados no seed inicial.
+```json
+{
+  "transaction": {
+    "id": "8e8ae808-b154-48b5-9f3e-553935cc4543",
+    "type": "CREDIT",
+    "amount": { "value": 97.07, "currency": "BRL" },
+    "status": "SUCCEEDED",
+    "timestamp": "2025-07-08T15:57:55-03:00"
+  },
+  "account": {
+    "id": "5b19c8b6-0cc4-4c72-a989-0c2ee15fa975",
+    "balance": { "amount": 183.12, "currency": "BRL" }
+  }
+}
+```
 
-## Imagens Docker utilizadas
-
-| Serviço | Imagem | Finalidade |
-|-|-|-|
-| `app` | build local (`eclipse-temurin:21-jdk` → `eclipse-temurin:21-jre`) | a própria aplicação |
-| `dynamodb` | `amazon/dynamodb-local:3.3.0` | DynamoDB local (modo in-memory) |
-| `dynamodb-seed` | `amazon/aws-cli:2.36.8` | cria a tabela e popula os dados iniciais |
-| `dynamodb-admin` | `aaronshaf/dynamodb-admin:5.3.4` | console web para inspecionar a tabela |
-| `redpanda` | `docker.redpanda.com/redpandadata/redpanda:v26.1.14` | broker Kafka-compatível (modo KRaft, single-node) |
-| `redpanda-seed` | `docker.redpanda.com/redpandadata/redpanda:v26.1.14` | aplica a config do cluster (`config.sh`), depois cria o tópico e publica mensagens iniciais (`seed.sh`), usando `rpk` |
-| `redpanda-console` | `docker.redpanda.com/redpandadata/console:v3.9.0` | console web para inspecionar tópicos/mensagens |
-
-> Todas as imagens usam versões fixas (nunca `latest`) para builds reprodutíveis.
-
-> **Por que Redpanda em vez do Apache Kafka?** É um binário único em C++ (sem JVM, sem ZooKeeper), com startup quase instantâneo — mais leve para ambiente local, mantendo 100% de compatibilidade com o protocolo Kafka (a aplicação usa `spring-kafka` normalmente, sem nenhum código específico do Redpanda).
-
-## Variáveis de ambiente
-
-Todas têm valor padrão para desenvolvimento local (fora do Docker Compose) e são sobrescritas dentro do `docker-compose.yml` para apontar para os hostnames internos dos containers.
-
-| Variável | Padrão (local) | Descrição |
-|-|-|-|
-| `DYNAMODB_ENDPOINT` | `http://localhost:8000` | endpoint do DynamoDB |
-| `DYNAMODB_REGION` | `us-east-1` | região (fake, para o SDK) |
-| `GREETING_TABLE_NAME` | `GreetingMessages` | tabela do DynamoDB |
-| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:19092` | broker Kafka/Redpanda |
-| `KAFKA_CONSUMER_GROUP_ID` | `hello-greeting-template-consumer` | group id do consumer |
-| `GREETING_TEMPLATES_TOPIC` | `greeting-templates` | tópico consumido |
+O resto desse documento é sobre as decisões que tomei pra construir isso, principalmente nos
+pontos onde o enunciado deixava espaço pra interpretação. Mantive a arquitetura hexagonal do
+starter-kit (tem um teste de ArchUnit garantindo que ninguém quebra isso sem querer).
 
 ## Como rodar
 
-Pré-requisito único: **Docker** (com Docker Compose). O `make` já vem instalado por padrão em Linux e macOS; no Windows, use o **WSL2** (o Makefile depende de utilitários estilo Unix e não roda direto no PowerShell/cmd).
-
 ```bash
-make up      # sobe tudo em background: app + DynamoDB + Redpanda (+ seeds + consoles)
-make logs    # acompanha os logs da aplicação
-curl "http://localhost:8080/hello?name=Ada"
-make stop    # derruba tudo
+make up      # sobe tudo: app, DynamoDB (com as tabelas Accounts e Transactions) e Redpanda
+make kafka-topic-create NAME=conta-bancaria-criada
+make kafka-produce-accounts-events TOPIC=conta-bancaria-criada COUNT=50
 ```
 
-Consoles web disponíveis depois de subir a stack:
-
-| Console | URL |
-|-|-|
-| Aplicação | http://localhost:8080 |
-| DynamoDB Admin | http://localhost:8001 |
-| Redpanda Console | http://localhost:8081 |
-
-### Loop de desenvolvimento rápido (rodando pela IDE)
-
-Para iterar mais rápido durante o desenvolvimento — com debugger, breakpoints e sem reconstruir a imagem Docker a cada mudança — rode a aplicação direto pela IDE em vez de `make up`/`make run`:
+Pegue um `account_id` no DynamoDB Admin (http://localhost:8001) e chame a API:
 
 ```bash
-make db-up        # só DynamoDB Local + console web
-make kafka-up  # só Redpanda + console web
+curl -X POST "http://localhost:8080/transactions/$(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  -d '{"account_id": "<id-de-uma-conta>", "type": "CREDIT", "amount": {"value": 97.07, "currency": "BRL"}}'
 ```
 
-Esses comandos retornam assim que os containers **sobem**, não quando os jobs de seed **terminam** — espere alguns segundos (acompanhe com `make logs` ou pelos consoles web) antes de rodar a aplicação, senão ela pode consultar a tabela/tópico antes de estarem populados.
+`make help` mostra o resto dos comandos disponíveis. O Redpanda Console
+(http://localhost:8081) ajuda a ver o que caiu no dead-letter topic, se algo cair.
 
-Depois rode `Application.java` (ou `./gradlew bootRun`) direto pela IDE. Os valores padrão em `application.yaml` (`localhost:8000` para o DynamoDB, `localhost:19092` para o Redpanda) já apontam para essas portas — nenhuma variável de ambiente extra é necessária.
+## Como testar
 
-### Solução de problemas
+```bash
+make test              # testes unitários + gate de cobertura (mínimo 90%), roda em container
+make integration-test  # sobe a infra de verdade e roda os testes de integração
+```
 
-- **Primeiro `make up` demorando:** na primeira execução o Docker baixa ~5 imagens (`dynamodb-local`, `aws-cli`, `redpanda`, `redpanda-console`, `dynamodb-admin`), então pode levar alguns minutos dependendo da sua internet. Acompanhe com `make logs` — se não houver progresso nenhum por vários minutos, aí sim algo está errado.
-- **Erro `port is already allocated` / `address already in use`:** a stack ocupa as portas `8080` (app), `8000`/`8001` (DynamoDB), `8081` (Redpanda Console) e `9092`/`19092` (Redpanda). Libere a porta em conflito (encerrando o processo que a está usando) ou pare qualquer outra stack local que já esteja rodando.
-- **Ficou algo travado/inconsistente:** `make clean-containers` remove todos os containers do projeto (rodando ou parados, incluindo órfãos) para você começar do zero.
+São 87 testes unitários e 12 de integração, com 95,7% de cobertura de instruções.
 
-## Comandos do Makefile
+## Decisões
 
-Execute `make help` a qualquer momento para ver esta lista no terminal.
+### Por que criei uma tabela de Transactions
 
-### Aplicação
+O enunciado só pede pra persistir a conta no DynamoDB, não fala nada sobre guardar as
+transações. Mas sem registrar cada transação em algum lugar, eu não tinha como responder duas
+perguntas que o próprio desafio faz: o que acontece quando o mesmo request chega duas vezes, e
+como garantir consistência quando dois débitos chegam ao mesmo tempo.
 
-| Comando | Descrição |
-|-|-|
-| `make build` | constrói a imagem Docker de runtime da aplicação |
-| `make run` | sobe a stack em primeiro plano (logs no terminal) |
-| `make up` | sobe a stack em background |
-| `make logs` | acompanha os logs da aplicação (`docker compose logs -f`) |
-| `make stop` | derruba os containers da stack (`docker compose down`) |
-| `make http` | chama os arquivos `.http` contra a app rodando (via container Node, sem dependência local) |
+A tabela existe basicamente por um motivo: usar o `transactionId` que o cliente já manda na URL
+como uma idempotency key de verdade, aplicando uma condição na escrita usando o `attribute_not_exists(transaction_id)`.
+Isso também me deixou resolver a autorização inteira (gravar a transação e atualizar o saldo)
+em uma única operação atômica com `TransactWriteItems`, o que resolve a concorrência. Além disso, ainda vira um
+histórico de transações, mesmo não sendo pedido.
 
-### DynamoDB
+### Por que não usei sort key nem índice secundário
 
-| Comando | Descrição |
-|-|-|
-| `make db-up` | sobe o DynamoDB Local + console web e popula a tabela `GreetingMessages` |
-| `make db-seed` | roda novamente o job de seed (idempotente — a tabela não é recriada, os itens são sobrescritos) |
-| `make db-scan` | lista todos os itens atualmente na tabela |
-| `make db-down` | para o DynamoDB Local + console web |
+Todo acesso que a API faz é direto por uma chave única: grava ou lê uma conta pelo
+`account_id`, grava ou lê uma transação pelo `transaction_id`. Não tem nenhuma feature no
+desafio que peça uma consulta como: "lista as transações dessa conta" ou "todas as contas de tal
+status". Tudo é escrita e leitura pontual, então colocar uma sort key ou um índice secundário
+aqui seria complexidade que não iria ser usado.
 
-### Kafka / Redpanda
+| Tabela | Partition key | Sort key |
+|-|-|-|
+| `Accounts` | `account_id` | — |
+| `Transactions` | `transaction_id` | — |
 
-> **Nota:** a criação automática de tópicos (`auto_create_topics_enabled`) fica desabilitada por `infra/redpanda/config.sh` logo que o cluster sobe (roda antes de `seed.sh`, no mesmo container `redpanda-seed`). Ou seja, tópicos precisam ser criados explicitamente — via `make kafka-topic-create` ou pelo próprio seed — antes de produzir/consumir mensagens.
+Se um dia o escopo pedisse algo como um extrato (`GET /accounts/{id}/transactions`), daria para
+escalar para `PK=account_id` e `SK=timestamp#transaction_id` (ou um índice secundário
+parecido). Nesse caso seria possivel buscar as transações de uma conta já ordenadas por data, sem
+a necessidade de varrer a tabela inteira.
 
-| Comando | Descrição |
-|-|-|
-| `make kafka-up` | sobe o Redpanda + console web e popula o tópico `greeting-templates` |
-| `make kafka-seed` | roda novamente o job de seed (cria o tópico se não existir; mensagens são republicadas — tópicos Kafka são *append-only*, então o total de mensagens cresce a cada execução) |
-| `make kafka-topic-create NAME=meu-topico [PARTITIONS=3]` | cria um novo tópico no Redpanda com o nome e o número de partições informados (`PARTITIONS` é opcional, padrão `1`) |
-| `make kafka-produce-accounts-events TOPIC=meu-topico [COUNT=50]` | produz eventos de teste no formato `{"account": {...}}` (id/owner UUID aleatórios, `created_at` aleatório nos últimos 10 minutos, `status` ENABLED/DISABLED aleatório) para o tópico informado (`COUNT` é opcional, padrão `100`) |
-| `make kafka-produce-transactions-events TOPIC=meu-topico [COUNT=50]` | produz eventos de teste no formato `{"transaction": {...}, "account": {...}}` (id's UUID aleatórios, `type` CREDIT/DEBIT, `amount` aleatório de 0.01 a 10000, `status` APPROVED/DECLINED, `timestamp` aleatório nos últimos 10 minutos; `account.created_at` aleatório nos últimos 10 anos, `account.status` sempre ENABLED, `balance.amount` aleatório de 0.00 a 20000) para o tópico informado (`COUNT` é opcional, padrão `100`) |
-| `make kafka-consume TOPIC=meu-topico` | imprime todas as mensagens atualmente no tópico informado (usa timeout de 5s, já que `rpk topic consume` não tem um modo "ler o que existe e sair") |
-| `make kafka-down` | para o Redpanda + console web |
+Outro detalhe: como as duas partition keys são UUID, a distribuição das escritas entre as
+partições já sai bem espalhada, sem concentrar tudo numa partição só, que é algo que importa
+dado o volume alto que o enunciado menciona.
 
-### Testes
+### Concorrência e idempotência
 
-| Comando | Descrição |
-|-|-|
-| `make test` | constrói a imagem de teste e roda `./gradlew check` (testes unitários + gate de cobertura ≥ 90%) dentro de um container — não precisa de nenhuma infra externa |
-| `make integration-test` | sobe DynamoDB + Redpanda reais e roda `./gradlew integrationTest` contra eles |
+A autorização inteira acontece dentro de um único `TransactWriteItems`: grava a transação
+(condicionado a ela não existir ainda) e atualiza o saldo (condicionado a conta existir, estar
+ativa, ter a mesma moeda e, no caso de débito, ter saldo suficiente). Ou as duas coisas
+acontecem, ou nenhuma acontece.
 
-### Limpeza
+A parte mais importante pra concorrência é que o saldo nunca é lido primeiro pra depois ser
+escrito de volta. A atualização vira `SET balance.amount = balance.amount - :value` dentro do
+próprio `UpdateExpression`, e o Dynamo calcula isso em cima do valor que estiver lá no exato
+momento da escrita. Como não existe uma leitura separada antes da escrita, não existe uma
+janela de tempo em que esse valor pode ficar desatualizado, então não há risco de perder
+uma atualização, mesmo sem usar lock nem campo de versão. Existe um teste de integração que
+dispara 10 créditos ao mesmo tempo, na mesma conta e confere que o saldo final permanece correto.
 
-| Comando | Descrição |
-|-|-|
-| `make clean-containers` | remove **todos** os containers do projeto (rodando ou parados), incluindo órfãos de serviços renomeados/removidos |
-| `make clean` | remove as imagens Docker construídas localmente |
+Reenviar o mesmo `transactionId` cai na condição `attribute_not_exists` e falha. Nesse caso a
+API busca a transação original na tabela e devolve o resultado dela, nunca os dados do request
+repetido, que podem ter vindo diferentes do original.
 
-## Testes
+### Por que adicionei um dead-letter topic
 
-O projeto tem duas suítes de teste bem separadas:
+Por mais que não estivesse no desafio a implementacão dessa DLT, a ideia por trás é simples: o
+consumer confia que quem publica no tópico manda mensagens válidas, mas em produção isso nem
+sempre é verdade. Um bug no sistema publicador, um campo faltando, um JSON quebrado, qualquer
+coisa assim pode acontecer. Se uma mensagem dessas travar o consumer numa tentativa infinita,
+ela para a fila inteira, e todas as contas que chegariam depois dela ficam esperando.
 
-### `src/test` — testes unitários (`./gradlew test`)
-Não dependem de nenhuma infraestrutura externa — rodam em qualquer lugar, inclusive dentro do container Docker de teste (`make test`), sem Docker-in-Docker.
+Então configurei um dead-letter topic com um comportamento diferente pra cada tipo de erro. Se
+a mensagem é claramente inválida (JSON quebrado, status que não existe no enum, campo
+obrigatório faltando), ela tenta só algumas poucas vezes e vai direto pro tópico de erro, sem
+travar o resto da fila. Já se o erro parece ser da minha própria infraestrutura (o DynamoDB
+fora do ar, por exemplo), o consumer insiste por bem mais tempo antes de desistir, porque nesse
+caso a mensagem está certa, só a minha aplicação que está com um problema temporário.
 
-- Testes de domínio, aplicação e adapters usando **fakes/mocks** para os *ports* (nenhuma chamada real a DynamoDB ou Kafka).
-- `GreetingControllerTest` usa `MockMvc` + `@MockitoBean` para isolar a camada web.
-- `HexagonalArchitectureTest` valida a direção de dependências entre as camadas (ArchUnit).
+### Por que recusa é 200, mas conta inexistente é 404
 
-### `src/integrationTest` — testes de integração (`./gradlew integrationTest`)
-Rodam contra infraestrutura **real**, subida via Docker Compose. Ficam propositalmente fora do `check`/`test` para não exigir infra no pipeline padrão.
+Saldo insuficiente, conta desativada ou moeda diferente, pra mim, são um resultado de negócio,
+não um erro de protocolo. A requisição estava correta, só que a transação foi recusada
+(`status: FAILED`, HTTP 200). É o mesmo comportamento de um autorizador de cartão de verdade.
 
-- `DynamoDbGreetingTemplateIntegrationTest` — grava e lê de uma tabela DynamoDB real (`make db-up`).
-- `GreetingTemplateConsumerIntegrationTest` — sobe o contexto Spring real (incluindo o `@KafkaListener` de produção) conectado ao broker Redpanda real (`make kafka-up`); publica uma mensagem no tópico e valida que o *listener* da aplicação a consome sozinho.
+Conta inexistente eu tratei diferente. O enunciado é meio confuso nesse ponto: o fluxograma
+trata como uma recusa, mas o contrato de response exige um bloco `account` com saldo, e eu não
+tenho como montar isso pra uma conta que não existe. Devolver saldo zero seria mentira, ia
+parecer uma conta zerada de verdade. Preferi devolver 404 com um erro a inventar um dado.
 
-Rode com `make integration-test` (sobe a infra necessária automaticamente antes de executar).
+Como a condição da escrita é composta (várias regras juntas), o Dynamo só me diz que "a
+condição falhou", não qual parte dela falhou especificamente. Pra saber se foi conta
+inexistente, desativada, com moeda errada ou com saldo insuficiente, uso
+`ReturnValuesOnConditionCheckFailure.ALL_OLD`: o item como ele estava no momento da tentativa
+volta junto da própria exceção, sem eu precisar fazer uma leitura extra pra descobrir.
 
-## Cobertura de testes
+### Resiliência
 
-Configurado com **JaCoCo**, gate mínimo de **90% de cobertura de instruções**, que falha o build (`./gradlew check`) se não for atingido. Um resumo legível é impresso diretamente no output do Gradle (sem precisar abrir o relatório HTML), com contagem por tipo de métrica (instruções, branches, linhas, complexidade, métodos, classes) e o veredito do gate.
+Apliquei três padrões, cada um resolvendo um problema diferente:
 
-Relatório HTML completo em `build/reports/jacoco/test/html/index.html` após rodar `./gradlew test` ou `make test`.
+Um retry com jitter na autorização, só pra quando o erro é `TransactionConflict`. Isso acontece
+quando duas escritas concorrentes acontecem no mesmo item e o próprio Dynamo cancela uma delas
+pra evitar um deadlock, não é um erro de negócio. Repetir é seguro porque a idempotência já
+impede que a transação seja aplicada duas vezes.
+
+Um circuit breaker nas chamadas ao Dynamo, contando só `SdkClientException`. Um erro de negócio
+(saldo insuficiente, por exemplo) nunca abre o circuito, só uma falha real de infraestrutura. Se
+a dependência cair, prefiro responder 503 na hora do que segurar threads esperando um timeout.
+
+E o dead-letter topic do Kafka, já explicado acima.
+
+### Premissas que assumi
+
+O enunciado não especifica tudo, então documentei o que decidi por conta própria:
+
+| Premissa | Decisão | Por quê |
+|-|-|-|
+| Moeda das contas | fixei em `BRL` | o payload de criação de conta não traz moeda nenhuma |
+| Conta `DISABLED` chegando pelo Kafka | persisto do mesmo jeito | não existe tópico de atualização de conta, descartar seria uma perda definitiva |
+| Transação numa conta `DISABLED` | recuso | o enunciado só fala em "conta existente", assumi que desativada não conta |
+| Moeda da transação diferente da conta | recuso | converter moeda ficou fora do escopo |
+| Motivo da recusa | só vai pro log, não pra resposta | o contrato de response não previa esse campo |
+
+## O que ficou de fora
+
+Pesquisando um pouco sobre como sistemas bancários de verdade costumam resolver esses
+problemas, apareceram algumas ideias que eu gostaria de ter implementado com mais tempo.
+
+A que mais me chamou atenção foi o **ledger append-only**: em vez de guardar o saldo como um
+campo que eu sobrescrevo a cada transação, guardar cada crédito ou débito como um registro
+imutável, e calcular o saldo somando esses registros. É um padrão interessante,
+porque vira uma fonte de verdade auditável: dá pra reconstruir o saldo em qualquer ponto do
+passado, reprocessar em caso de bug, provar exatamente o que aconteceu numa conta. Não
+implementei porque isso muda a leitura de saldo de uma operação simples pra uma agregação, e ia
+exigir bem mais tempo.
+
+Também não guardo as transações recusadas. Hoje, se uma transação é recusada, o
+`TransactWriteItems` cancela tudo e nada é gravado. Registrar isso exigiria uma escrita
+separada e complicaria a idempotência, porque uma transação `FAILED` já gravada faria um
+reenvio legítimo do mesmo `transactionId` parecer uma duplicata.
+
+O motivo da recusa (saldo insuficiente, conta desativada, moeda errada) já existe internamente
+e vai pro log, mas não coloquei ele na resposta porque o contrato não previa esse campo. Em
+produção eu exporia isso, no formato de um código curto tipo `INSUFFICIENT_FUNDS`
+utilizando algum campo como `declined_reason`.
+
+O consumer do Kafka roda numa única thread hoje, porque o tópico só tem uma partição no
+ambiente local. Com mais partições (o ideal seria particionar por `accountId`, pra manter a
+ordem dentro da mesma conta), valeria configurar concorrência no listener pra processar mais
+rápido.
+
+Por fim, não coloquei um timeout explícito no client do DynamoDB. Isso complementaria o circuit
+breaker, limitando quanto tempo uma thread fica presa numa chamada lenta antes mesmo do
+circuito abrir.
