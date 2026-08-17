@@ -8,14 +8,21 @@ services:
     environment:
       DYNAMODB_ENDPOINT: http://dynamodb:8000
       DYNAMODB_REGION: us-east-1
-      GREETING_TABLE_NAME: GreetingMessages
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
-      GREETING_TEMPLATES_TOPIC: greeting-templates
+      ACCOUNT_TABLE_NAME: Accounts
+      TRANSACTION_TABLE_NAME: Transactions
+      CREATE_ACCOUNTS_TOPIC: conta-bancaria-criada
     depends_on:
       - dynamodb
       - dynamodb-seed
       - redpanda
       - redpanda-seed
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health/liveness || exit 1" ]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
 
   dynamodb:
     image: amazon/dynamodb-local:3.3.0
@@ -74,10 +81,9 @@ services:
       - redpanda
     environment:
       REDPANDA_BROKERS: redpanda:9092
-      GREETING_TEMPLATES_TOPIC: greeting-templates
     volumes:
       - ./infra/redpanda:/redpanda-seed:ro
-    entrypoint: ["/bin/bash", "-c", "/redpanda-seed/config.sh && /redpanda-seed/seed.sh"]
+    entrypoint: ["/bin/bash", "/redpanda-seed/config.sh"]
 
   redpanda-console:
     image: docker.redpanda.com/redpandadata/console:v3.9.0

@@ -1,11 +1,12 @@
 .DEFAULT_GOAL := help
 
-IMAGE := itau-hello-world
+IMAGE := itau-challenge
 COMPOSE := docker compose
 HTTP_DIR := http
 COMPOSE_PROJECT := $(notdir $(CURDIR))
 PARTITIONS ?= 1
 COUNT ?= 100
+TABLE ?= Accounts
 
 .PHONY: help
 help: ## Show this help
@@ -40,10 +41,10 @@ http: ## Call all .http files against the running app (no local deps, runs via D
 	docker run --rm \
 		--add-host=host.docker.internal:host-gateway \
 		-v "$(CURDIR)/$(HTTP_DIR)":/http -w /http \
-		node:20-alpine sh -c "npx --yes httpyac send hello.http --all -e docker"
+		node:20-alpine sh -c "npx --yes httpyac send '*.http' --all -e docker"
 
 .PHONY: db-up
-db-up: ## Start DynamoDB Local + web console and (re)seed the GreetingMessages table
+db-up: ## Start DynamoDB Local + web console and (re)create the Accounts/Transactions tables
 	$(COMPOSE) up dynamodb dynamodb-seed dynamodb-admin -d
 
 .PHONY: db-seed
@@ -51,20 +52,20 @@ db-seed: ## Re-run the seed job (table creation is idempotent, items are overwri
 	$(COMPOSE) up dynamodb-seed
 
 .PHONY: db-scan
-db-scan: ## List greeting messages currently stored in DynamoDB
+db-scan: ## List items in a DynamoDB table (usage: make db-scan [TABLE=Accounts|Transactions])
 	$(COMPOSE) run --rm --entrypoint aws dynamodb-seed \
-		dynamodb scan --table-name GreetingMessages --endpoint-url http://dynamodb:8000 --region us-east-1
+		dynamodb scan --table-name $(TABLE) --endpoint-url http://dynamodb:8000 --region us-east-1
 
 .PHONY: db-down
 db-down: ## Stop DynamoDB Local + web console
 	$(COMPOSE) stop dynamodb dynamodb-seed dynamodb-admin
 
 .PHONY: kafka-up
-kafka-up: ## Start Redpanda + Console and (re)seed the greeting-templates topic
+kafka-up: ## Start Redpanda + Console and apply the cluster config
 	$(COMPOSE) up redpanda redpanda-seed redpanda-console -d
 
 .PHONY: kafka-seed
-kafka-seed: ## Re-run the seed job (topic creation is idempotent, messages are re-published)
+kafka-seed: ## Re-apply the Redpanda cluster config (idempotent)
 	$(COMPOSE) up redpanda-seed
 
 .PHONY: kafka-topic-create
@@ -110,6 +111,7 @@ kafka-down: ## Stop Redpanda + Console
 .PHONY: integration-test
 integration-test: db-up kafka-up ## Run all integration tests against live DynamoDB + Redpanda
 	$(COMPOSE) wait dynamodb-seed redpanda-seed
+	$(MAKE) kafka-topic-create NAME=conta-bancaria-criada
 	./gradlew integrationTest
 
 .PHONY: clean-containers

@@ -1,0 +1,113 @@
+# Antes de executar:
+#
+# make up
+# make kafka-topic-create NAME=conta-bancaria-criada
+# make kafka-produce-accounts-events TOPIC=conta-bancaria-criada COUNT=10
+#
+# Depois, copie o ID de uma conta criada no DynamoDB Admin:
+# http://localhost:8001
+
+@accountId = <substitua-por-um-account-id-valido>
+@creditTransactionId = {{$uuid}}
+@debitTransactionId = {{$uuid}}
+@declinedTransactionId = {{$uuid}}
+
+### Credita R$ 100,00 na conta
+POST {{host}}/transactions/{{creditTransactionId}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "CREDIT",
+  "amount": {
+    "value": 100.00,
+    "currency": "BRL"
+  }
+}
+
+### Repete a mesma transação: deve devolver o resultado original
+POST {{host}}/transactions/{{creditTransactionId}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "CREDIT",
+  "amount": {
+    "value": 100.00,
+    "currency": "BRL"
+  }
+}
+
+### Debita R$ 30,00 da conta
+POST {{host}}/transactions/{{debitTransactionId}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "DEBIT",
+  "amount": {
+    "value": 30.00,
+    "currency": "BRL"
+  }
+}
+
+### Tenta debitar um valor acima do saldo: HTTP 200 com status FAILED
+POST {{host}}/transactions/{{declinedTransactionId}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "DEBIT",
+  "amount": {
+    "value": 1000.00,
+    "currency": "BRL"
+  }
+}
+
+### Tipo de transação inválido: HTTP 400
+POST {{host}}/transactions/{{$uuid}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "PIX",
+  "amount": {
+    "value": 10.00,
+    "currency": "BRL"
+  }
+}
+
+### Valor inválido: HTTP 400
+POST {{host}}/transactions/{{$uuid}}
+Content-Type: application/json
+
+{
+  "account_id": "{{accountId}}",
+  "type": "CREDIT",
+  "amount": {
+    "value": 0,
+    "currency": "BRL"
+  }
+}
+
+### Conta inexistente: HTTP 404
+POST {{host}}/transactions/{{$uuid}}
+Content-Type: application/json
+
+{
+  "account_id": "00000000-0000-0000-0000-000000000000",
+  "type": "CREDIT",
+  "amount": {
+    "value": 10.00,
+    "currency": "BRL"
+  }
+}
+
+### Health da aplicação
+GET {{host}}/actuator/health
+
+### Liveness probe
+GET {{host}}/actuator/health/liveness
+
+### Readiness probe
+GET {{host}}/actuator/health/readiness
