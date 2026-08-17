@@ -56,6 +56,7 @@ public class ProcessTransactionService implements ProcessTransactionUseCase
             Account account = accountRepository.findAccountById(original.getAccountId())
                     .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId()));
 
+            log.info("Transaction {} received again, returning the original result", transaction.getId());
             return new TransactionResult(original, account);
         }
         catch (TransactionDeclinedException e) {
@@ -64,7 +65,11 @@ public class ProcessTransactionService implements ProcessTransactionUseCase
             Account account = accountRepository.findAccountById(transaction.getAccountId())
                     .orElseThrow(() -> new AccountNotFoundException(transaction.getAccountId()));
 
-            log.info("Transaction {} declined: {}", transaction.getId(), e.getReason());
+            log.info("Transaction {} declined: accountId={}, type={}, reason={}",
+                    transaction.getId(),
+                    transaction.getAccountId(),
+                    transaction.getType(),
+                    e.getReason());
             return new TransactionResult(failed, account);
         }
     }

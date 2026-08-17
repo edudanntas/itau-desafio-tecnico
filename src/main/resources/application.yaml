@@ -11,6 +11,11 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  shutdown: graceful
 
 resilience4j:
   circuitbreaker:
@@ -27,6 +32,8 @@ resilience4j:
           - software.amazon.awssdk.core.exception.SdkClientException
 
 logging:
+  pattern:
+    correlation: "[requestId=%X{requestId:-}] "
   level:
     org.apache.kafka: WARN
 
@@ -38,3 +45,16 @@ dynamodb:
 
 create-account:
   topic-name: ${CREATE_ACCOUNTS_TOPIC:conta-bancaria-criada}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - info
+          - metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
