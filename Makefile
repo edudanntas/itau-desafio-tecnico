@@ -37,7 +37,11 @@ stop: ## Stop and remove containers started by docker compose
 	$(COMPOSE) down
 
 .PHONY: http
-http: ## Call all .http files against the running app (no local deps, runs via Docker)
+http: ## Call all .http files against the running app (no local deps, runs via Docker). Edit @accountId in http/api.http first, see the file header
+	@if grep -q '<substitua-por-um-account-id-valido>' $(HTTP_DIR)/api.http; then \
+		echo "http/api.http still has the @accountId placeholder, edit it first (see the file header for instructions)."; \
+		exit 1; \
+	fi
 	docker run --rm \
 		--add-host=host.docker.internal:host-gateway \
 		-v "$(CURDIR)/$(HTTP_DIR)":/http -w /http \

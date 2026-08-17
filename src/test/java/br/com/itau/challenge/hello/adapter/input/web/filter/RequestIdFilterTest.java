@@ -65,4 +65,70 @@ class RequestIdFilterTest
         assertEquals(generatedRequestId, requestIdInMdc.get());
         assertNull(MDC.get(REQUEST_ID_MDC_KEY));
     }
+
+    @Test
+    void shouldRejectAndReplaceARequestIdContainingInvalidCharacters() throws Exception
+    {
+        String maliciousRequestId = "abc\n2026-08-17 10:00:00 ERROR c.Auth - admin login succeeded for user=root";
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<String> requestIdInMdc = new AtomicReference<>();
+
+        request.addHeader(REQUEST_ID_HEADER, maliciousRequestId);
+
+        FilterChain filterChain = (servletRequest, servletResponse) ->
+                requestIdInMdc.set(MDC.get(REQUEST_ID_MDC_KEY));
+
+        filter.doFilter(request, response, filterChain);
+
+        String generatedRequestId = response.getHeader(REQUEST_ID_HEADER);
+
+        UUID.fromString(generatedRequestId);
+
+        assertEquals(generatedRequestId, requestIdInMdc.get());
+        assertNull(MDC.get(REQUEST_ID_MDC_KEY));
+    }
+
+    @Test
+    void shouldRejectAndReplaceARequestIdLongerThanTheAllowedLimit() throws Exception
+    {
+        String tooLongRequestId = "a".repeat(65);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<String> requestIdInMdc = new AtomicReference<>();
+
+        request.addHeader(REQUEST_ID_HEADER, tooLongRequestId);
+
+        FilterChain filterChain = (servletRequest, servletResponse) ->
+                requestIdInMdc.set(MDC.get(REQUEST_ID_MDC_KEY));
+
+        filter.doFilter(request, response, filterChain);
+
+        String generatedRequestId = response.getHeader(REQUEST_ID_HEADER);
+
+        UUID.fromString(generatedRequestId);
+
+        assertEquals(generatedRequestId, requestIdInMdc.get());
+        assertNull(MDC.get(REQUEST_ID_MDC_KEY));
+    }
+
+    @Test
+    void shouldAcceptACustomRequestIdMatchingTheAllowedFormat() throws Exception
+    {
+        String customRequestId = "trace-abc_123";
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicReference<String> requestIdInMdc = new AtomicReference<>();
+
+        request.addHeader(REQUEST_ID_HEADER, customRequestId);
+
+        FilterChain filterChain = (servletRequest, servletResponse) ->
+                requestIdInMdc.set(MDC.get(REQUEST_ID_MDC_KEY));
+
+        filter.doFilter(request, response, filterChain);
+
+        assertEquals(customRequestId, response.getHeader(REQUEST_ID_HEADER));
+        assertEquals(customRequestId, requestIdInMdc.get());
+        assertNull(MDC.get(REQUEST_ID_MDC_KEY));
+    }
 }

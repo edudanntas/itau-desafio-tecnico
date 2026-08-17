@@ -18,8 +18,9 @@ echo "Ensuring cluster stays on Community-only features..."
 rpk cluster config set core_balancing_continuous false -X "admin.hosts=${ADMIN_API}" --no-confirm >/dev/null
 rpk cluster config set partition_autobalancing_mode node_add -X "admin.hosts=${ADMIN_API}" --no-confirm >/dev/null
 
-# Topics must be created explicitly (via seed.sh or `make redpanda-topic-create`)
-# instead of being implicitly created on first produce/consume.
+# Topics must be created explicitly (via `make kafka-topic-create NAME=...`,
+# which `make integration-test` also calls) instead of being implicitly
+# created on first produce/consume.
 echo "Disabling topic auto-creation..."
 rpk cluster config set auto_create_topics_enabled false -X "admin.hosts=${ADMIN_API}" --no-confirm >/dev/null
 
